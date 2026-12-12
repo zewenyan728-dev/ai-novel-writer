@@ -1,0 +1,208 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 小说创作助手</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:#10131b;
+  color:#edf0f7;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+header{
+  padding:22px 18px 16px;
+  background:#191e2a;
+  border-bottom:1px solid #303748;
+}
+header h1{font-size:22px;margin:0 0 7px}
+header p{font-size:13px;color:#929caf;margin:0}
+main{padding:18px;max-width:760px;margin:auto}
+.card{
+  background:#191e2a;
+  border:1px solid #303748;
+  border-radius:14px;
+  padding:16px;
+  margin-bottom:16px;
+}
+label{
+  display:block;
+  font-size:14px;
+  margin:0 0 9px;
+  color:#cbd3e2;
+}
+input,textarea,select{
+  width:100%;
+  background:#101520;
+  color:#edf0f7;
+  border:1px solid #384257;
+  border-radius:9px;
+  padding:12px;
+  font-size:15px;
+  outline:none;
+  margin-bottom:15px;
+}
+textarea{resize:vertical;min-height:125px;line-height:1.7}
+button{
+  border:0;
+  border-radius:9px;
+  padding:13px 16px;
+  font-size:15px;
+  font-weight:600;
+  cursor:pointer;
+}
+.primary{
+  width:100%;
+  color:white;
+  background:#647cf5;
+}
+.secondary{
+  color:#dce3f3;
+  background:#30394c;
+}
+button:disabled{opacity:.5}
+.result{
+  white-space:pre-wrap;
+  line-height:1.85;
+  font-size:15px;
+  overflow-wrap:anywhere;
+  min-height:80px;
+}
+.status{font-size:13px;color:#9ba8bd;margin-top:12px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.actions button{flex:1}
+footer{
+  text-align:center;
+  color:#68758b;
+  font-size:12px;
+  padding:20px;
+}
+</style>
+</head>
+
+<body>
+<header>
+  <h1>AI 小说创作助手</h1>
+  <p>你的私人 AI 长篇小说创作工作台</p>
+</header>
+
+<main>
+  <section class="card">
+    <label for="novelTitle">小说名称</label>
+    <input id="novelTitle" placeholder="输入小说名称">
+
+    <label for="task">创作任务</label>
+    <select id="task">
+      <option value="generate">生成新章节</option>
+      <option value="continue">续写当前内容</option>
+      <option value="outline">生成章节大纲</option>
+      <option value="summary">生成剧情摘要</option>
+    </select>
+
+    <label for="chapter">章节信息</label>
+    <input id="chapter" placeholder="例如：第十章 觅食者">
+
+    <label for="context">世界观 / 人物 / 前文信息</label>
+    <textarea id="context" placeholder="填写小说设定、人物性格、前文剧情等。可以逐步补充。"></textarea>
+
+    <label for="prompt">本次创作要求</label>
+    <textarea id="prompt" placeholder="详细描述你希望 AI 写什么。&#10;&#10;例如：沈砚发现小区附近出现新的魔兽，描写紧张的探索过程，保持末世氛围。"></textarea>
+
+    <label for="length">目标字数</label>
+    <select id="length">
+      <option value="1000">约 1000 字</option>
+      <option value="2000" selected>约 2000 字</option>
+      <option value="3000">约 3000 字</option>
+      <option value="5000">约 5000 字</option>
+    </select>
+
+    <button class="primary" id="generateBtn" onclick="generate()">开始创作</button>
+    <div class="status" id="status">等待创作任务</div>
+  </section>
+
+  <section class="card">
+    <label>AI 生成结果</label>
+    <div class="result" id="result">生成的小说内容将在这里显示。</div>
+    <div class="actions">
+      <button class="secondary" onclick="copyResult()">复制内容</button>
+      <button class="secondary" onclick="saveResult()">保存文本</button>
+    </div>
+  </section>
+</main>
+
+<footer>AI Novel Writer · 手机创作工作台</footer>
+
+<script>
+async function generate(){
+  const btn=document.getElementById("generateBtn");
+  const status=document.getElementById("status");
+  const result=document.getElementById("result");
+
+  const data={
+    title:document.getElementById("novelTitle").value.trim(),
+    task:document.getElementById("task").value,
+    chapter:document.getElementById("chapter").value.trim(),
+    context:document.getElementById("context").value.trim(),
+    prompt:document.getElementById("prompt").value.trim(),
+    length:document.getElementById("length").value
+  };
+
+  if(!data.prompt){
+    status.textContent="请先填写本次创作要求。";
+    return;
+  }
+
+  btn.disabled=true;
+  btn.textContent="正在创作...";
+  status.textContent="正在连接 AI 服务，请稍候。";
+  result.textContent="";
+
+  try{
+    const response=await fetch("/api/generate",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(data)
+    });
+
+    const output=await response.json();
+
+    if(!response.ok){
+      throw new Error(output.detail||output.error||"服务器请求失败");
+    }
+
+    result.textContent=output.content||output.result||"服务器没有返回文本。";
+    status.textContent="创作完成。";
+  }catch(error){
+    status.textContent="暂时无法生成："+error.message;
+    result.textContent="网页界面已经就绪，但 AI 后端接口还需要部署并连接。";
+  }finally{
+    btn.disabled=false;
+    btn.textContent="开始创作";
+  }
+}
+
+function copyResult(){
+  const text=document.getElementById("result").textContent;
+  if(!text.trim())return;
+  navigator.clipboard.writeText(text)
+    .then(()=>alert("复制成功"))
+    .catch(()=>alert("复制失败，请手动选择文本"));
+}
+
+function saveResult(){
+  const text=document.getElementById("result").textContent;
+  if(!text.trim())return;
+  const blob=new Blob([text],{type:"text/plain;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="小说章节.txt";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
