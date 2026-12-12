@@ -64,12 +64,49 @@ def health():
 def generate(data: GenerateRequest):
     try:
         novel_generator = get_generator()
-
         task = data.task.strip().lower()
 
-        if task == "summary":
-            # 优先使用 content 字段；
-            # 如果前端没有传 content，则使用 prompt 字段。
+        # 1. 续写小说
+        if task == "continue":
+            if not data.content or not data.content.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="请先提供需要续写的小说正文"
+                )
+
+            continue_prompt = f"""
+你是一名专业的长篇小说续写助手。
+
+请严格依据下面的原文继续创作。
+
+小说名称：{data.title}
+章节信息：{data.chapter}
+
+世界观和人物设定：
+{data.context}
+
+原文内容：
+{data.content}
+
+续写要求：
+{data.prompt}
+
+目标字数：约 {data.length} 字。
+
+要求：
+1. 从原文结束的位置自然续写。
+2. 不要重复原文内容。
+3. 保持人物性格、世界观和剧情逻辑一致。
+4. 不要擅自改变已有设定。
+5. 直接输出续写正文。
+"""
+
+            result = novel_generator.generate_content(
+                continue_prompt
+            )
+
+        # 2. 生成摘要
+        elif task == "summary":
             source_content = data.content or data.prompt
 
             if not source_content.strip():
@@ -82,6 +119,7 @@ def generate(data: GenerateRequest):
                 source_content
             )
 
+        # 3. 生成大纲
         elif task == "outline":
             outline_input = f"""
 小说名称：{data.title}
@@ -96,8 +134,6 @@ def generate(data: GenerateRequest):
 {data.prompt}
 """
 
-            # 填写了章节信息：生成章节大纲
-            # 没填写章节信息：生成整体小说大纲
             is_chapter = bool(data.chapter.strip())
 
             result = novel_generator.generate_outline(
@@ -106,7 +142,14 @@ def generate(data: GenerateRequest):
                 is_chapter=is_chapter
             )
 
-        else:
+        # 4. 生成新章节
+        elif task == "generate":
+            if not data.prompt.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="请填写本次创作要求"
+                )
+
             generation_prompt = f"""
 小说名称：{data.title}
 
@@ -126,6 +169,12 @@ def generate(data: GenerateRequest):
 
             result = novel_generator.generate_content(
                 generation_prompt
+            )
+
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="不支持的创作任务类型"
             )
 
         return {"content": result}
