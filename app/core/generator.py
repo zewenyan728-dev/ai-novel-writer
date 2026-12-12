@@ -2,6 +2,8 @@
 import os
 import json
 import logging
+import urllib.request
+import urllib.error
 from typing import Optional, Dict, Any
 
 from google import genai
@@ -13,20 +15,154 @@ logger = logging.getLogger(__name__)
 
 class NovelGenerator:
     def __init__(self):
-        """初始化 Gemini 小说生成器"""
+        """初始化双模型小说生成器"""
         load_dotenv()
 
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key:
-            raise ValueError("未找到 GEMINI_API_KEY 环境变量")
+        # 默认使用智谱，也可以通过 AI_PROVIDER 切换 Gemini
+        self.provider = os.getenv(
+            "AI_PROVIDER", "zhipu"
+        ).strip().lower()
 
-        self.client = genai.Client(api_key=api_key)
+        if self.provider == "zhipu":
+            self.api_key = os.getenv("ZHIPU_API_KEY")
 
-        # 使用 Google 官方文档中的模型示例
-        self.model = "gemini-4-hydrogen"
+            if not self.api_key:
+                raise ValueError(
+                    "未找到 ZHIPU_API_KEY 环境变量"
+                )
 
-    def _generate(self, prompt: str) -> str:
-        """统一调用 Gemini Interactions API"""
+            self.base_url = os.getenv(
+                "ZHIPU_BASE_URL",
+                "https://open.bigmodel.cn/api/paas/v4"
+            ).rstrip("/")
+
+            self.model = os.getenv(
+                "ZHIPU_MODEL",
+                "glm-5.3-flash"
+            )
+
+            self.client = None
+
+        elif self.provider == "gemini":
+            api_key = os.getenv("GEMINI_API_KEY")
+
+            if not api_key:
+                raise ValueError(
+                    "未找到 GEMINI_API_KEY 环境变量"
+                )
+
+            self.client = genai.Client(api_key=api_key)
+            self.model = "gemini-4-hydrogen"
+
+        else:
+            raise ValueError(
+                f"不支持的模型提供商：{self.provider}"
+            )
+
+        logger.info(
+            "小说生成器初始化成功，当前模型：%s / %s",
+            self.provider,
+            self.model
+        )
+
+    def _generate_zhipu(self, prompt: str) -> str:
+        """调用智谱 Chat Completions API"""
+
+        url = self.base_url + "/chat/completions"
+
+        payload = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            "temperature": 1,
+            "top_p": 0.95,
+            "max_tokens": 8192
+        }
+
+        request = urllib.request.Request(
+            url=url,
+            data=json.dumps(
+                payload,
+                ensure_ascii=False
+            ).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json"
+            },
+            method="POST"
+        )
+
+        try:
+            with urllib.request.urlopen(
+                request,
+                timeout=300
+            ) as response:
+                result_data = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+            choices = result_data.get("choices", [])
+
+            if not choices:
+                raise RuntimeError(
+                    "智谱 API 没有返回有效结果"
+                )
+
+            content = choices[0].get(
+                "message", {}
+            ).get("content")
+
+            if isinstance(content, list):
+                content = "".join(
+                    item.get("text", "")
+                    for item in content
+                    if isinstance(item, dict)
+                )
+
+            if not content or not content.strip():
+                raise RuntimeError(
+                    "智谱返回了空内容"
+                )
+
+            usage = result_data.get("usage", {})
+
+            logger.info(
+                "智谱生成成功，Token 使用量：%s",
+                usage.get("total_tokens", "未知")
+            )
+
+            return content.strip()
+
+        except urllib.error.HTTPError as e:
+            error_body = e.read().decode(
+                "utf-8", errors="replace"
+            )
+
+            logger.error(
+                "智谱 API HTTP 错误 %s：%s",
+                e.code,
+                error_body[:2000]
+            )
+
+            raise RuntimeError(
+                f"智谱 API 请求失败，HTTP {e.code}："
+                f"{error_body[:1000]}"
+            ) from e
+
+        except urllib.error.URLError as e:
+            logger.exception("智谱 API 网络连接失败")
+
+            raise RuntimeError(
+                f"无法连接智谱 API：{e.reason}"
+            ) from e
+
+    def _generate_gemini(self, prompt: str) -> str:
+        """调用原来的 Gemini Interactions API"""
+
         try:
             interaction = self.client.interactions.create(
                 model=self.model,
@@ -36,13 +172,26 @@ class NovelGenerator:
             result = interaction.output_text
 
             if not result:
-                raise RuntimeError("Gemini 返回了空内容")
+                raise RuntimeError(
+                    "Gemini 返回了空内容"
+                )
 
             return result.strip()
 
         except Exception:
             logger.exception("Gemini 内容生成失败")
             raise
+
+    def _generate(self, prompt: str) -> str:
+        """统一模型调用入口"""
+
+        if self.provider == "zhipu":
+            return self._generate_zhipu(prompt)
+
+        if self.provider == "gemini":
+            return self._generate_gemini(prompt)
+
+        raise RuntimeError("未知模型提供商")
 
     def generate_content(
         self,
@@ -90,31 +239,43 @@ class NovelGenerator:
         context_prompt = []
 
         outline = context.get("novel_outline")
+
         if outline:
             context_prompt.append(
                 f"小说整体大纲：\n{outline}"
             )
 
         chapter = context.get("current_chapter")
+
         if isinstance(chapter, dict):
-            chapter_number = chapter.get("chapter_number", "")
+            chapter_number = chapter.get(
+                "chapter_number", ""
+            )
             title = chapter.get("title", "")
-            chapter_outline = chapter.get("outline", "暂无大纲")
+            chapter_outline = chapter.get(
+                "outline", "暂无大纲"
+            )
 
             context_prompt.append(
                 f"当前章节：第{chapter_number}章 {title}\n"
                 f"章节大纲：\n{chapter_outline}"
             )
+
         elif isinstance(chapter, str) and chapter:
             context_prompt.append(
                 f"当前章节信息：\n{chapter}"
             )
 
-        summaries = context.get("previous_summaries", [])
+        summaries = context.get(
+            "previous_summaries", []
+        )
+
         if summaries:
             sorted_summaries = sorted(
                 summaries,
-                key=lambda item: item.get("chapter_number", 0)
+                key=lambda item: item.get(
+                    "chapter_number", 0
+                )
             )
 
             summary_text = ["之前章节摘要："]
@@ -125,9 +286,12 @@ class NovelGenerator:
                     f"{item.get('summary', '')}"
                 )
 
-            context_prompt.append("\n".join(summary_text))
+            context_prompt.append(
+                "\n".join(summary_text)
+            )
 
         characters = context.get("characters", [])
+
         if characters:
             character_text = ["已有角色设定："]
 
@@ -137,15 +301,21 @@ class NovelGenerator:
 
                 name = char.get("name", "未知角色")
                 description = char.get("description", "")
-                characteristics = char.get("characteristics", "")
+                characteristics = char.get(
+                    "characteristics", ""
+                )
 
                 character_text.append(
                     f"- {name}：{description} {characteristics}"
                 )
 
-            context_prompt.append("\n".join(character_text))
+            context_prompt.append(
+                "\n".join(character_text)
+            )
 
-        return "\n\n".join(context_prompt + [prompt])
+        return "\n\n".join(
+            context_prompt + [prompt]
+        )
 
     def generate_summary(self, content: str) -> str:
         """生成章节或小说摘要"""
@@ -178,7 +348,9 @@ class NovelGenerator:
 
         if is_chapter:
             if not chapter_content:
-                raise ValueError("生成章节大纲需要提供章节内容")
+                raise ValueError(
+                    "生成章节大纲需要提供章节内容"
+                )
 
             prompt = f"""
 请根据以下内容生成详细的章节大纲。
@@ -199,7 +371,9 @@ class NovelGenerator:
 
         else:
             if not novel_title:
-                raise ValueError("生成小说大纲需要提供小说标题")
+                raise ValueError(
+                    "生成小说大纲需要提供小说标题"
+                )
 
             prompt = f"""
 请为小说《{novel_title}》设计详细的整体大纲。
@@ -243,8 +417,6 @@ class NovelGenerator:
 
         try:
             response_text = self._generate(prompt)
-
-            # 兼容模型偶尔返回的 Markdown 代码块
             response_text = response_text.strip()
 
             if response_text.startswith("```"):
@@ -256,12 +428,16 @@ class NovelGenerator:
                 if lines and lines[-1].strip() == "```":
                     lines = lines[:-1]
 
-                response_text = "\n".join(lines).strip()
+                response_text = "\n".join(
+                    lines
+                ).strip()
 
             characters = json.loads(response_text)
 
             if not isinstance(characters, list):
-                logger.warning("角色提取结果不是 JSON 数组")
+                logger.warning(
+                    "角色提取结果不是 JSON 数组"
+                )
                 return []
 
             valid_characters = []
@@ -278,7 +454,8 @@ class NovelGenerator:
                 ]
 
                 if not all(
-                    field in char for field in required_fields
+                    field in char
+                    for field in required_fields
                 ):
                     continue
 
@@ -294,7 +471,9 @@ class NovelGenerator:
             return valid_characters
 
         except json.JSONDecodeError:
-            logger.exception("角色提取结果无法解析为 JSON")
+            logger.exception(
+                "角色提取结果无法解析为 JSON"
+            )
             return []
 
         except Exception:
