@@ -1,0 +1,292 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#10131b">
+<title>AI 小说创作助手</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:#10131b;
+  color:#edf0f7;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  padding:20px 14px 40px;
+}
+.container{max-width:720px;margin:auto}
+header{text-align:center;margin:12px 0 26px}
+h1{font-size:25px;margin:0 0 8px}
+header p{color:#8e98aa;font-size:13px}
+.panel{
+  background:#191e29;
+  border:1px solid #293142;
+  border-radius:14px;
+  padding:17px;
+  margin-bottom:15px;
+}
+label{
+  display:block;
+  font-size:13px;
+  color:#b7c0d0;
+  margin:14px 0 7px;
+}
+input,select,textarea{
+  width:100%;
+  background:#101520;
+  border:1px solid #30394b;
+  border-radius:9px;
+  color:#edf0f7;
+  padding:12px;
+  font-size:14px;
+  outline:none;
+}
+textarea{resize:vertical;min-height:110px;line-height:1.7}
+textarea:focus,input:focus,select:focus{border-color:#8b79ff}
+button{
+  border:0;
+  border-radius:9px;
+  padding:13px 16px;
+  font-size:14px;
+  font-weight:600;
+  cursor:pointer;
+}
+.primary{
+  width:100%;
+  background:#7865ed;
+  color:white;
+  margin-top:17px;
+}
+.secondary{
+  background:#293246;
+  color:#e4e9f3;
+  margin:5px 5px 0 0;
+}
+button:disabled{opacity:.5;cursor:wait}
+.result{
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  line-height:1.85;
+  font-size:14px;
+  color:#e0e5ef;
+  min-height:100px;
+}
+.status{font-size:13px;color:#a9b3c5;margin-top:12px}
+.hidden{display:none!important}
+.footer{text-align:center;color:#687386;font-size:12px;margin-top:24px}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<header>
+<h1>AI 小说创作助手</h1>
+<p>让 AI 帮你构建世界、规划剧情、创作长篇小说</p>
+</header>
+
+<div class="panel">
+<label>小说名称</label>
+<input id="title" placeholder="例如：异变降临">
+
+<label>创作任务</label>
+<select id="task" onchange="updateTaskFields()">
+<option value="generate">生成新章节</option>
+<option value="continue">续写小说</option>
+<option value="outline">生成大纲</option>
+<option value="summary">生成章节摘要</option>
+</select>
+
+<label>章节信息</label>
+<input id="chapter" placeholder="例如：第一卷 第一章 普通的一天与异常">
+
+<label>世界观、人物设定和剧情背景</label>
+<textarea id="context" placeholder="填写小说世界观、人物设定、已有剧情、写作风格等。"></textarea>
+
+<div id="sourceGroup" class="hidden">
+<label>需要处理的原文</label>
+<textarea id="sourceContent" placeholder="在这里粘贴已有小说正文……"></textarea>
+</div>
+
+<div id="promptGroup">
+<label>本次创作要求</label>
+<textarea id="prompt" placeholder="详细描述本次需要 AI 完成的内容、剧情走向、人物行为和写作要求。"></textarea>
+</div>
+
+<div id="lengthGroup">
+<label>目标字数</label>
+<select id="length">
+<option value="1000">约 1000 字</option>
+<option value="2000" selected>约 2000 字</option>
+<option value="3000">约 3000 字</option>
+<option value="5000">约 5000 字</option>
+</select>
+</div>
+
+<button class="primary" id="generateBtn" onclick="generate()">开始创作</button>
+<div class="status" id="status"></div>
+</div>
+
+<div class="panel">
+<label>生成结果</label>
+<div id="result" class="result">创作结果将在这里显示……</div>
+
+<button class="secondary" onclick="copyResult()">复制正文</button>
+<button class="secondary" onclick="saveResult()">下载 TXT</button>
+</div>
+
+<div class="footer">AI Novel Writer · 小说创作助手</div>
+</div>
+
+<script>
+const taskSelect=document.getElementById("task");
+
+function updateTaskFields(){
+  const task=taskSelect.value;
+
+  document.getElementById("sourceGroup")
+    .classList.toggle("hidden",task!=="continue"&&task!=="summary");
+
+  document.getElementById("promptGroup")
+    .classList.toggle("hidden",task==="summary");
+
+  document.getElementById("lengthGroup")
+    .classList.toggle("hidden",task==="summary");
+
+  const btn=document.getElementById("generateBtn");
+
+  const names={
+    generate:"开始创作",
+    continue:"开始续写",
+    outline:"生成大纲",
+    summary:"生成摘要"
+  };
+
+  btn.textContent=names[task];
+}
+
+async function generate(){
+  const task=taskSelect.value;
+  const title=document.getElementById("title").value.trim();
+  const chapter=document.getElementById("chapter").value.trim();
+  const context=document.getElementById("context").value.trim();
+  const prompt=document.getElementById("prompt").value.trim();
+  const content=document.getElementById("sourceContent").value.trim();
+  const length=document.getElementById("length").value;
+
+  if(task==="generate"&&!prompt){
+    alert("请填写本次创作要求");
+    return;
+  }
+
+  if(task==="continue"&&!content){
+    alert("请先粘贴需要续写的小说正文");
+    return;
+  }
+
+  if(task==="summary"&&!content){
+    alert("请先粘贴需要总结的小说正文");
+    return;
+  }
+
+  const btn=document.getElementById("generateBtn");
+  const status=document.getElementById("status");
+  const result=document.getElementById("result");
+
+  btn.disabled=true;
+  status.textContent="正在连接 AI，请耐心等待……";
+
+  if(task==="summary"){
+    status.textContent="正在分析小说内容……";
+  }
+
+  try{
+    const response=await fetch("/api/generate",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        title,
+        task,
+        chapter,
+        context,
+        prompt,
+        content,
+        length
+      })
+    });
+
+    const data=await response.json();
+
+    if(!response.ok){
+      throw new Error(data.detail||"服务器请求失败");
+    }
+
+    if(!data.content){
+      throw new Error("服务器没有返回正文");
+    }
+
+    result.textContent=data.content;
+    status.textContent="生成成功！";
+
+  }catch(error){
+    status.textContent="生成失败："+error.message;
+  }finally{
+    btn.disabled=false;
+    updateTaskFields();
+  }
+}
+
+async function copyResult(){
+  const text=document.getElementById("result").textContent;
+
+  if(!text||text==="创作结果将在这里显示……"){
+    alert("目前没有可复制的内容");
+    return;
+  }
+
+  try{
+    await navigator.clipboard.writeText(text);
+    alert("复制成功");
+  }catch(error){
+    const area=document.createElement("textarea");
+    area.value=text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+    alert("复制完成");
+  }
+}
+
+function saveResult(){
+  const text=document.getElementById("result").textContent;
+
+  if(!text||text==="创作结果将在这里显示……"){
+    alert("目前没有可下载的内容");
+    return;
+  }
+
+  const blob=new Blob(["\uFEFF"+text],{
+    type:"text/plain;charset=utf-8"
+  });
+
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+
+  a.href=url;
+  a.download=(document.getElementById("title").value||"小说正文")+".txt";
+
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+
+updateTaskFields();
+</script>
+</body>
+</html>
